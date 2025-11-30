@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Домовенок-Прыгун: Уровни и Боссы</title>
+    <!-- Загрузка Tailwind CSS для базовой структуры и адаптивности -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Кастомные стили для ретро-вида игры */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+        }
+
+        .game-container {
+            background-color: #3b3a51;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5), 0 0 0 10px #2a2840;
+            border-radius: 12px;
+            padding: 20px;
+            max-width: 90%;
+            width: 800px; /* Фиксированная ширина для viewport */
+            margin-bottom: 20px;
+        }
+
+        canvas {
+            display: block;
+            border: 4px solid #f6c90e;
+            /* Фон - теперь только для видимого окна */
+            background: linear-gradient(to bottom, #7dd3fc 0%, #38bdf8 50%, #294c7a 100%); 
+            border-radius: 8px;
+            width: 100%;
+            max-height: 60vh;
+            min-height: 250px; 
+        }
+
+        .hud-panel {
+            background-color: #2a2840;
+            color: #fff;
+            padding: 0.75rem 1rem;
+            border-radius: 8px 8px 0 0;
+            border-bottom: 2px solid #f6c90e;
+        }
+
+        .controls-panel {
+            padding: 1rem;
+            background-color: #2a2840;
+            border-radius: 0 0 8px 8px;
+        }
+
+        .control-button {
+            transition: all 0.1s ease-in-out;
+            box-shadow: 0 4px #e04400;
+            border-radius: 8px;
+        }
+
+        .control-button:active {
+            box-shadow: 0 0 #e04400;
+            transform: translateY(4px);
+        }
+
+        .message-box {
+            background-color: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeeba;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <h1 class="text-3xl font-bold text-center text-yellow-400 mb-4">Домовенок-Прыгун: Уровни и Боссы</h1>
+        
+        <div class="hud-panel flex justify-between text-lg font-mono">
+            <div>Уровень: <span id="currentLevel">1</span></div>
+            <div>Очки: <span id="currentScore">0</span></div>
+            <div>Жизни: <span id="currentLives">3</span></div>
+        </div>
+
+        <!-- Canvas теперь имеет фиксированные размеры для внутренней логики -->
+        <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+        <div id="messageBox" class="message-box p-3 rounded-lg text-sm mb-4 hidden" role="alert">
+            <!-- Сообщения игры будут здесь -->
+        </div>
+
+        <div class="controls-panel flex flex-col md:flex-row justify-between items-center space-y-3 md:space-y-0 text-white">
+            <p class="text-sm text-gray-300 hidden sm:block">Управление: ←, → для движения, ↑/Пробел для прыжка, X/Ctrl для стрельбы.</p>
+            
+            <div class="flex space-x-2">
+                <button id="leftBtn" class="control-button bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 shadow-lg text-2xl">
+                    <span class="pointer-events-none">&#x2190;</span> 
+                </button>
+                <button id="jumpBtn" class="control-button bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 shadow-lg">
+                    Прыжок
+                </button>
+                <button id="shootBtn" class="control-button bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 shadow-lg">
+                    Огонь
+                </button>
+                <button id="rightBtn" class="control-button bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 shadow-lg text-2xl">
+                    <span class="pointer-events-none">&#x2192;</span> 
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Инициализация Canvas и контекста
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageBox = document.getElementById('messageBox');
+        
+        // Элементы HUD
+        const levelEl = document.getElementById('currentLevel');
+        const scoreEl = document.getElementById('currentScore');
+        const livesEl = document.getElementById('currentLives');
+        
+        // --- Константы Настроек ---
+        const GRAVITY = 0.5;
+        const FRICTION = 0.9;
+        const PLAYER_SPEED = 5;
+        const JUMP_POWER = -12;
+        const ENEMY_SCORE = 100;
+        const WORLD_WIDTH = 1600; // Ширина игрового мира
+        const VIEWPORT_WIDTH = 800; // Ширина видимой области (Canvas)
+
+        // --- Глобальные переменные состояния ---
+        let score = 0;
+        let lives = 3;
+        let currentLevelIndex = 0;
+        let keys = {};
+        let gameRunning = false;
+        let isShootingEnabled = false;
+        let isInvincible = false;
+        let invincibleTimer = null;
+        let shootTimer = null;
+        let cameraX = 0; // Позиция камеры для скроллинга
+
+        // --- ИСПРАВЛЕНИЕ: Декларация основных игровых объектов в глобальной области ---
+        let player;
+        let platforms = [];
+        let enemies = [];
+        let powerUps = [];
+        let projectiles = [];
+        let boss = null;
+        let goal;
+        // ----------------------------------------------------------------------------------
+
+        // --- Базовые Классы (Отрисовка теперь учитывает cameraX) ---
+
+        class Platform {
+            constructor(x, y, width, height, color = '#4CAF50') {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.color = color;
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - cameraX, this.y, this.width, this.height);
+            }
+        }
+
+        class Goal extends Platform {
+            constructor(x, y, width, height) {
+                super(x, y, width, height, 'green'); 
+            }
+
+            draw() {
+                // Флагшток
+                ctx.fillStyle = '#6d6d6d';
+                ctx.fillRect(this.x - cameraX + this.width / 2 - 2, this.y, 4, this.height);
+                // Флаг
+                ctx.fillStyle = 'lime';
+                ctx.beginPath();
+                ctx.moveTo(this.x - cameraX + this.width / 2 + 2, this.y + 5);
+                ctx.lineTo(this.x - cameraX + this.width / 2 + 2, this.y + 25);
+                ctx.lineTo(this.x - cameraX + this.width / 2 + 25, this.y + 15);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        class Enemy {
+            constructor(x, y, width, height, travelDistance = 0, dx = 2) {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.dx = dx;
+                this.color = '#ff4d4d';
+                this.initialX = x;
+                this.travelDistance = travelDistance;
+                this.isAlive = true;
+            }
+
+            update() {
+                if (!this.isAlive) return;
+
+                this.x += this.dx;
+
+                // Разворот при достижении границ патрулирования
+                if (this.travelDistance > 0 && 
+                    (this.x > this.initialX + this.travelDistance || this.x < this.initialX)) {
+                    this.dx *= -1;
+                }
+            }
+
+            draw() {
+                if (!this.isAlive) return;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - cameraX, this.y, this.width, this.height);
+
+                // Добавляем глаза
+                ctx.fillStyle = 'black';
+                ctx.fillRect(this.x - cameraX + 5, this.y + 5, 5, 5);
+                ctx.fillRect(this.x - cameraX + this.width - 10, this.y + 5, 5, 5);
+            }
+        }
+        
+        class PowerUp {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.width = 20;
+                this.height = 20;
+                this.type = type; // 'life', 'invincible', 'shoot'
+                this.isCollected = false;
+            }
+
+            draw() {
+                if (this.isCollected) return;
+
+                ctx.fillStyle = '#fef08a';
+                ctx.fillRect(this.x - cameraX, this.y, this.width, this.height);
+                ctx.strokeStyle = 'black';
+                ctx.strokeRect(this.x - cameraX, this.y, this.width, this.height);
+
+                ctx.fillStyle = 'black';
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'center';
+                
+                switch(this.type) {
+                    case 'life': ctx.fillText('♥', this.x - cameraX + this.width / 2, this.y + 16); break;
+                    case 'invincible': ctx.fillText('★', this.x - cameraX + this.width / 2, this.y + 16); break;
+                    case 'shoot': ctx.fillText('🔫', this.x - cameraX + this.width / 2, this.y + 16); break;
+                }
+                ctx.textAlign = 'left';
+            }
+        }
+        
+        // Переиспользуем класс Projectile, но добавляем флаг, чтобы знать, кто выстрелил
+        class Projectile {
+            constructor(x, y, dx, isBoss = false) {
+                this.x = x;
+                this.y = y;
+                this.width = isBoss ? 15 : 10;
+                this.height = isBoss ? 10 : 5;
+                this.dx = dx * (isBoss ? 5 : 10);
+                this.color = isBoss ? '#00FFFF' : '#ffc000'; // Голубой для босса
+                this.isAlive = true;
+                this.isBoss = isBoss;
+            }
+
+            update() {
+                this.x += this.dx;
+                // Удаляем снаряд за пределами мировых границ
+                if (this.x < -100 || this.x > WORLD_WIDTH + 100) {
+                    this.isAlive = false;
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - cameraX, this.y, this.width, this.height);
+            }
+        }
+
+
+        class Boss extends Enemy {
+            constructor(x, y, width, height, health = 10) {
+                super(x, y, width, height, 100, 1.5);
+                this.health = health;
+                this.maxHealth = health;
+                this.color = '#8b0000';
+                this.shootCooldown = 120; // Кадры между выстрелами
+                this.cooldownCounter = 0;
+            }
+
+            update() {
+                super.update();
+                
+                if (!this.isAlive) return;
+                
+                // Логика стрельбы босса
+                this.cooldownCounter++;
+                if (this.cooldownCounter >= this.shootCooldown) {
+                    this.shoot();
+                    this.cooldownCounter = 0;
+                }
+            }
+            
+            // Босс стреляет голубым снарядом
+            shoot() {
+                const projectileX = this.x - 10;
+                projectiles.push(new Projectile(projectileX, this.y + this.height/2 - 5, -1, true)); // Всегда стреляет влево
+            }
+
+            draw() {
+                if (!this.isAlive) return;
+                
+                // Рисуем врага
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - cameraX, this.y, this.width, this.height);
+
+                // Полоса здоровья
+                const healthBarWidth = this.width * (this.health / this.maxHealth);
+                ctx.fillStyle = 'lime';
+                ctx.fillRect(this.x - cameraX, this.y - 10, healthBarWidth, 5);
+                ctx.strokeStyle = 'black';
+                ctx.strokeRect(this.x - cameraX, this.y - 10, this.width, 5);
+
+                // Надпись
+                ctx.fillStyle = 'white';
+                ctx.font = '16px Monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('БОСС', this.x - cameraX + this.width / 2, this.y + this.height / 2 + 5);
+                ctx.textAlign = 'left';
+            }
+
+            takeHit() {
+                this.health--;
+                if (this.health <= 0) {
+                    this.isAlive = false;
+                    addScore(5000);
+                    showMessage(`БОСС ПОВЕРЖЕН!`, 'bg-green-500 text-white');
+                }
+            }
+        }
+
+        class Player {
+            constructor(x, y, width, height) {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.dx = 0; 
+                this.dy = 0; 
+                this.isGrounded = false;
+                this.isDead = false;
+                this.isShooting = false;
+            }
+
+            // Отрисовка игрока на фиксированной позиции относительно камеры
+            draw() {
+                ctx.save();
+                // Позиция отрисовки с учетом скроллинга
+                ctx.translate(this.x - cameraX, this.y); 
+
+                // Мигание при неуязвимости
+                if (isInvincible && Math.floor(Date.now() / 100) % 2 === 0) {
+                    ctx.globalAlpha = 0.5;
+                } else {
+                    ctx.globalAlpha = 1.0;
+                }
+
+                // ... (Стилизованная отрисовка домовенка) ...
+                // Тело (коричневый)
+                ctx.fillStyle = '#8B4513';
+                ctx.fillRect(0, 0, this.width, this.height);
+                // Лицо (бежевый)
+                ctx.fillStyle = '#FFDEAD';
+                ctx.fillRect(5, 5, this.width - 10, 10);
+                // Волосы/Шапка (темно-коричневый)
+                ctx.fillStyle = '#654321';
+                ctx.fillRect(0, 0, this.width, 5);
+                // Глаза (белый)
+                ctx.fillStyle = 'white';
+                ctx.fillRect(8, 7, 4, 4);
+                ctx.fillRect(this.width - 12, 7, 4, 4);
+                // Зрачки (черный)
+                ctx.fillStyle = 'black';
+                ctx.fillRect(9, 8, 2, 2);
+                ctx.fillRect(this.width - 11, 8, 2, 2);
+                // Ноги (черный)
+                ctx.fillStyle = 'black';
+                ctx.fillRect(0, this.height - 5, this.width, 5);
+
+
+                ctx.restore();
+                ctx.globalAlpha = 1.0;
+            }
+
+            update() {
+                if (this.isDead) return;
+
+                this.dy += GRAVITY;
+                this.dx *= FRICTION;
+
+                this.x += this.dx;
+                this.y += this.dy;
+
+                // Ограничение по горизонтали мира (WORLD_WIDTH)
+                if (this.x < 0) this.x = 0;
+                if (this.x + this.width > WORLD_WIDTH) this.x = WORLD_WIDTH - this.width;
+
+                // Падение за нижний край - потеря жизни
+                if (this.y > canvas.height + 50) {
+                    this.die();
+                }
+            }
+
+            // ... (move, jump, die, shoot методы остаются прежними)
+            move(direction) {
+                if (this.isDead) return;
+                this.dx = direction * PLAYER_SPEED;
+            }
+
+            jump() {
+                if (this.isGrounded && !this.isDead) {
+                    this.dy = JUMP_POWER;
+                    this.isGrounded = false;
+                }
+            }
+
+            die() {
+                if (isInvincible) return; 
+
+                lives--;
+                updateHUD();
+                
+                if (lives <= 0) {
+                    this.isDead = true;
+                    gameRunning = false;
+                    showMessage(`ИГРА ОКОНЧЕНА! Ваш финальный счет: ${score}`, 'bg-red-700 text-white');
+                } else {
+                    restartLevel();
+                    activateInvincibility(3000); 
+                    showMessage(`Потеряна жизнь! Осталось: ${lives}`, 'bg-red-400 text-white', 3000);
+                }
+            }
+
+            shoot() {
+                if (!isShootingEnabled || this.isDead) return;
+                
+                // Определяем направление стрельбы
+                const direction = this.dx >= 0 ? 1 : -1;
+                const projectileX = direction > 0 ? this.x + this.width : this.x - 10;
+                
+                // Игрок стреляет снарядами, которые не являются боссовскими
+                projectiles.push(new Projectile(projectileX, this.y + this.height/2 - 2, direction, false));
+                this.isShooting = true;
+                setTimeout(() => this.isShooting = false, 100);
+            }
+        }
+
+
+        // --- Логика Уровней (Обновлена для WORLD_WIDTH=1600) ---
+        
+        const levelData = [
+            // Уровень 1 (Стартовый)
+            { p: [[0, 370, 1600, 30], [200, 300, 150, 20], [500, 230, 200, 20], [800, 300, 150, 20], [1200, 250, 150, 20]],
+              e: [[300, 200, 20, 20, 100], [850, 270, 20, 20, 100]],
+              pu: [{ x: 550, y: 200, type: 'life' }, { x: 1250, y: 220, type: 'shoot' }],
+              gx: 1550, isBoss: false, worldWidth: 1600 },
+
+            // Уровень 2
+            { p: [[0, 370, 1600, 30], [250, 320, 100, 20], [550, 250, 150, 20], [1000, 180, 200, 20]],
+              e: [[600, 220, 20, 20, 100], [1050, 150, 20, 20, 50]],
+              pu: [{ x: 300, y: 290, type: 'invincible' }, { x: 1100, y: 150, type: 'life' }],
+              gx: 1550, isBoss: false, worldWidth: 1600 },
+            
+            // Уровень 3
+            { p: [[0, 370, 1600, 30], [100, 300, 100, 20], [350, 230, 100, 20], [700, 160, 100, 20], [1000, 230, 200, 20]],
+              e: [[400, 200, 20, 20, 50], [750, 130, 20, 20, 50], [1100, 200, 20, 20, 100]],
+              pu: [{ x: 1100, y: 200, type: 'shoot' }],
+              gx: 1550, isBoss: false, worldWidth: 1600 },
+            
+            // Уровень 4 (Битва с боссом 1)
+            { p: [[0, 370, 1600, 30], [500, 300, 200, 20], [900, 250, 200, 20]],
+              e: [],
+              pu: [{ x: 50, y: 350, type: 'shoot' }], // Гарантированная стрелялка
+              boss: { x: 1300, y: 300, w: 60, h: 60, health: 8 },
+              gx: 1550, isBoss: true, worldWidth: 1600 },
+              
+            // Уровень 5
+            { p: [[0, 370, 1600, 30], [100, 320, 100, 20], [400, 250, 150, 20], [800, 180, 200, 20], [1300, 250, 100, 20]],
+              e: [[450, 220, 20, 20, 50], [900, 150, 20, 20, 100]],
+              pu: [{ x: 80, y: 350, type: 'life' }, { x: 1350, y: 220, type: 'invincible' }],
+              gx: 1550, isBoss: false, worldWidth: 1600 },
+
+            // Уровень 6 (Битва с боссом 2) - Более сильный босс и больше платформ
+            { p: [[0, 370, 1600, 30], [50, 300, 100, 20], [250, 250, 100, 20], [450, 300, 100, 20], [900, 200, 200, 20]],
+              e: [[100, 270, 20, 20, 50]], // Немного врагов, чтобы не расслаблялись
+              pu: [{ x: 50, y: 350, type: 'shoot' }, { x: 1000, y: 170, type: 'life' }],
+              boss: { x: 1300, y: 300, w: 70, h: 70, health: 15 },
+              gx: 1550, isBoss: true, worldWidth: 1600 },
+
+            // Уровень 7 (Финальный) - Легче, после битвы
+            { p: [[0, 370, 1600, 30], [300, 300, 150, 20], [800, 250, 200, 20], [1300, 300, 100, 20]],
+              e: [],
+              pu: [{ x: 900, y: 220, type: 'invincible' }],
+              gx: 1550, isBoss: false, worldWidth: 1600 },
+        ];
+
+
+        function loadLevel(index) {
+            if (index >= levelData.length) {
+                // Все уровни пройдены
+                gameRunning = false;
+                showMessage(`СУПЕР ПОБЕДА! Вы прошли игру! Финальный счет: ${score}`, 'bg-purple-700 text-white');
+                return;
+            }
+
+            const level = levelData[index];
+            currentLevelIndex = index;
+            
+            // Очистка предыдущих объектов
+            platforms = [];
+            enemies = [];
+            powerUps = [];
+            projectiles = [];
+            boss = null;
+            cameraX = 0; // Сброс камеры
+
+            // Игрок (возвращаем на старт)
+            if (!player) {
+                // Создаем новый объект Player, если он еще не существует
+                player = new Player(50, canvas.height - 70, 30, 30);
+            } else {
+                // Сбрасываем состояние существующего игрока
+                player.x = 50;
+                player.y = canvas.height - 70;
+                player.dx = 0;
+                player.dy = 0;
+                player.isDead = false;
+            }
+
+            // Загрузка объектов
+            level.p.forEach(p => platforms.push(new Platform(...p)));
+            level.e.forEach(e => {
+                const [x, y, w, h, dist] = e;
+                const enemy = new Enemy(x, y, w, h, dist);
+                enemies.push(enemy);
+            });
+            level.pu.forEach(pu => powerUps.push(new PowerUp(pu.x, pu.y, pu.type)));
+            goal = new Goal(level.gx, canvas.height - 70, 20, 40);
+
+            // Загрузка босса
+            if (level.isBoss) {
+                const b = level.boss;
+                boss = new Boss(b.x, b.y, b.w, b.h, b.health);
+            }
+
+            gameRunning = true;
+            updateHUD();
+            showMessage(`Уровень ${index + 1}: ${level.isBoss ? 'Битва с Боссом!' : 'Вперед!'}, World Width: ${level.worldWidth}px`, 'bg-blue-400 text-black', 3000);
+        }
+        
+        // --- Обновление HUD и Бонусов ---
+
+        function updateHUD() {
+            levelEl.textContent = currentLevelIndex + 1;
+            scoreEl.textContent = score;
+            livesEl.textContent = lives;
+            
+            const shootBtn = document.getElementById('shootBtn');
+            if (isShootingEnabled) {
+                shootBtn.classList.remove('bg-blue-600', 'opacity-50');
+                shootBtn.classList.add('bg-orange-500');
+            } else {
+                shootBtn.classList.remove('bg-orange-500');
+                shootBtn.classList.add('bg-blue-600', 'opacity-50');
+            }
+        }
+
+        function addScore(points) {
+            score += points;
+            updateHUD();
+        }
+
+        function activateShooting(duration = 10000) {
+            isShootingEnabled = true;
+            clearTimeout(shootTimer);
+            shootTimer = setTimeout(() => {
+                isShootingEnabled = false;
+                updateHUD();
+                showMessage('Оружие закончилось!', 'bg-gray-500 text-white', 2000);
+            }, duration);
+            updateHUD();
+            showMessage('Получено оружие!', 'bg-orange-500 text-white', 2000);
+        }
+
+        function activateInvincibility(duration = 5000) {
+            isInvincible = true;
+            clearTimeout(invincibleTimer);
+            invincibleTimer = setTimeout(() => {
+                isInvincible = false;
+                showMessage('Суперсила закончилась.', 'bg-gray-500 text-white', 2000);
+            }, duration);
+            showMessage('Активирована суперсила!', 'bg-yellow-500 text-black', 2000);
+        }
+
+
+        // --- Логика Коллизий ---
+
+        function checkCollision(obj1, obj2) {
+            return obj1.x < obj2.x + obj2.width &&
+                   obj1.x + obj1.width > obj2.x &&
+                   obj1.y < obj2.y + obj2.height &&
+                   obj1.y + obj1.height > obj2.y;
+        }
+
+        function handleCollisions() {
+            if (player.isDead) return;
+
+            // 1. Коллизия игрока с платформами (осталась без изменений, использует мировые координаты)
+            player.isGrounded = false;
+            platforms.forEach(platform => {
+                if (checkCollision(player, platform)) {
+                    if (player.dy > 0 && player.y + player.height - player.dy <= platform.y) {
+                        player.dy = 0;
+                        player.y = platform.y - player.height;
+                        player.isGrounded = true;
+                    } 
+                    else if (player.dy < 0 && player.y - player.dy >= platform.y + platform.height) {
+                        player.dy = 0;
+                        player.y = platform.y + platform.height;
+                    }
+                    else {
+                        if (player.dx > 0) player.x = platform.x - player.width;
+                        if (player.dx < 0) player.x = platform.x + platform.width;
+                        player.dx = 0;
+                    }
+                }
+            });
+
+            // 2. Коллизия игрока с врагами и боссом
+            let enemiesAndBoss = [...enemies];
+            if (boss && boss.isAlive) enemiesAndBoss.push(boss);
+
+            enemiesAndBoss.forEach(entity => {
+                if (entity.isAlive && checkCollision(player, entity)) {
+                    // Удар сверху (убийство врага, но не босса)
+                    if (player.dy > 0 && player.y + player.height - player.dy <= entity.y + entity.height / 2) {
+                        if (entity instanceof Boss) {
+                             // Босса нельзя убить прыжком, но можно нанести 1 урон
+                             entity.takeHit();
+                             player.dy = JUMP_POWER / 2; // Отскок
+                        } else {
+                            entity.isAlive = false;
+                            player.dy = JUMP_POWER / 2;
+                            addScore(ENEMY_SCORE);
+                        }
+                    } else {
+                        // Касание сбоку/снизу (получение урона)
+                        player.die();
+                    }
+                }
+            });
+
+            // 3. Коллизия игрока с бонусами
+            powerUps.forEach(pUp => {
+                if (!pUp.isCollected && checkCollision(player, pUp)) {
+                    pUp.isCollected = true;
+                    addScore(50);
+                    switch(pUp.type) {
+                        case 'life': lives++; updateHUD(); showMessage('Дополнительная жизнь!', 'bg-pink-400 text-white', 2000); break;
+                        case 'invincible': activateInvincibility(); break;
+                        case 'shoot': activateShooting(); break;
+                    }
+                }
+            });
+
+            // 4. Коллизия снарядов с объектами
+            projectiles = projectiles.filter(p => p.isAlive);
+            projectiles.forEach(p => {
+                // Если это снаряд игрока
+                if (!p.isBoss) {
+                    enemies.forEach(enemy => {
+                        if (enemy.isAlive && checkCollision(p, enemy)) {
+                            enemy.isAlive = false;
+                            p.isAlive = false;
+                            addScore(ENEMY_SCORE);
+                        }
+                    });
+                    if (boss && boss.isAlive && checkCollision(p, boss)) {
+                        boss.takeHit();
+                        p.isAlive = false;
+                    }
+                } 
+                // Если это снаряд босса
+                else {
+                    if (checkCollision(p, player)) {
+                        player.die(); // Урон от снаряда босса
+                        p.isAlive = false;
+                    }
+                }
+            });
+
+            // 5. Проверка условия победы
+            if (checkCollision(player, goal)) {
+                addScore(1000); 
+                loadLevel(currentLevelIndex + 1);
+            }
+            
+            // 6. Проверка победы над Боссом
+            if (levelData[currentLevelIndex].isBoss && boss && !boss.isAlive) {
+                // Босс убит, победа засчитывается при достижении флага
+            }
+        }
+
+        // --- Логика Камеры и Обновление Игры ---
+        
+        function updateCamera() {
+            // Центрирование игрока по горизонтали
+            cameraX = player.x - VIEWPORT_WIDTH / 2;
+
+            // Ограничение камеры: не выходить за левую границу мира (0)
+            if (cameraX < 0) {
+                cameraX = 0;
+            }
+            
+            // Ограничение камеры: не выходить за правую границу мира (WORLD_WIDTH - VIEWPORT_WIDTH)
+            const maxCameraX = WORLD_WIDTH - VIEWPORT_WIDTH;
+            if (cameraX > maxCameraX) {
+                cameraX = maxCameraX;
+            }
+        }
+
+        function updateGame() {
+            if (!gameRunning) return;
+
+            // Обработка ввода (движение)
+            if (keys['ArrowLeft'] || keys['KeyA']) {
+                player.move(-1);
+            } else if (keys['ArrowRight'] || keys['KeyD']) {
+                player.move(1);
+            } else {
+                player.dx *= FRICTION;
+            }
+            if ((keys['KeyX'] || keys['ControlLeft'] || keys['ControlRight']) && !player.isShooting) {
+                player.shoot();
+            }
+
+            // 1. Обновляем все объекты
+            player.update();
+            enemies.forEach(enemy => enemy.update());
+            if (boss && boss.isAlive) boss.update();
+            projectiles.forEach(p => p.update());
+            
+            // 2. Обновляем камеру
+            updateCamera();
+            
+            // 3. Проверяем коллизии
+            handleCollisions();
+        }
+
+        function drawGame() {
+            // Фон (не меняется при скролле)
+            ctx.clearRect(0, 0, canvas.width, canvas.height); 
+            
+            // 1. Рисуем платформы
+            platforms.forEach(platform => platform.draw());
+
+            // 2. Рисуем врагов
+            enemies.forEach(enemy => enemy.draw());
+            
+            // 3. Рисуем босса
+            if (boss && boss.isAlive) boss.draw();
+
+            // 4. Рисуем бонусы
+            powerUps.forEach(pUp => pUp.draw());
+            
+            // 5. Рисуем снаряды
+            projectiles.forEach(p => p.draw());
+
+            // 6. Рисуем цель (если босс побежден или его нет)
+            if (!levelData[currentLevelIndex].isBoss || (boss && !boss.isAlive)) {
+                goal.draw();
+            }
+
+            // 7. Рисуем игрока
+            player.draw();
+        }
+
+        function gameLoop() {
+            updateGame();
+            drawGame();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Вспомогательные функции ---
+
+        let messageTimeout;
+        function showMessage(text, className, duration = 0) {
+            clearTimeout(messageTimeout);
+            messageBox.textContent = text;
+            messageBox.className = `p-3 rounded-lg text-sm mb-4 ${className}`;
+            messageBox.classList.remove('hidden');
+
+            if (player && player.isDead) {
+                messageBox.innerHTML += `<button onclick="fullRestartGame()" class="ml-4 bg-yellow-400 text-black font-bold py-1 px-3 rounded-full hover:bg-yellow-300">Начать заново</button>`;
+            }
+
+            if (duration > 0) {
+                messageTimeout = setTimeout(() => {
+                    messageBox.classList.add('hidden');
+                }, duration);
+            }
+        }
+
+        function fullRestartGame() {
+            score = 0;
+            lives = 3;
+            currentLevelIndex = 0;
+            isShootingEnabled = false;
+            isInvincible = false;
+            clearTimeout(invincibleTimer);
+            clearTimeout(shootTimer);
+            messageBox.classList.add('hidden');
+            loadLevel(0);
+        }
+
+        function restartLevel() {
+            isShootingEnabled = false;
+            isInvincible = false;
+            clearTimeout(invincibleTimer);
+            clearTimeout(shootTimer);
+            messageBox.classList.add('hidden');
+            loadLevel(currentLevelIndex);
+        }
+
+        // --- Инициализация ---
+
+        window.onload = function () {
+            // Canvas всегда 800x400 для внутренней логики, CSS отвечает за адаптацию
+            canvas.width = VIEWPORT_WIDTH; 
+            canvas.height = 400; 
+
+            // Запускаем игру
+            fullRestartGame();
+
+            // Запускаем игровой цикл
+            gameLoop();
+        }
+        
+        // --- Обработчики Кнопок (для мобильных) ---
+        const setupMovementButton = (btnId, key) => {
+            document.getElementById(btnId).addEventListener('mousedown', () => keys[key] = true);
+            document.getElementById(btnId).addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; }, { passive: false });
+            document.getElementById(btnId).addEventListener('mouseup', () => keys[key] = false);
+            document.getElementById(btnId).addEventListener('touchend', () => keys[key] = false);
+        };
+        setupMovementButton('leftBtn', 'ArrowLeft');
+        setupMovementButton('rightBtn', 'ArrowRight');
+
+        document.getElementById('jumpBtn').addEventListener('click', () => player.jump());
+        document.getElementById('jumpBtn').addEventListener('touchstart', (e) => { e.preventDefault(); player.jump(); }, { passive: false });
+        
+        // Кнопка Огонь
+        document.getElementById('shootBtn').addEventListener('click', () => player.shoot());
+        document.getElementById('shootBtn').addEventListener('touchstart', (e) => { e.preventDefault(); player.shoot(); }, { passive: false });
+        
+        // Обработчики клавиатуры
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                e.preventDefault(); 
+                player.jump();
+            }
+            if (e.code === 'KeyX' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+                e.preventDefault();
+                if (!player.isShooting) player.shoot(); 
+            }
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys['ArrowLeft'] = true; }
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys['ArrowRight'] = true; }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys['ArrowLeft'] = false; }
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys['ArrowRight'] = false; }
+        });
+
+    </script>
+</body>
+</html>
